@@ -33,24 +33,29 @@ import kotlin.math.max
 object VideoSplitter {
 
     const val DEFAULT_MAX_SECONDS = 59.80f
-    const val MIN_MAX_SECONDS = 50.00f
-    const val MAX_MAX_SECONDS = 59.90f
-    private const val HARD_LIMIT_MS = 60_000L
+    const val MIN_MAX_SECONDS = 30.00f
+    const val MAX_MAX_SECONDS = 61.00f
+    private const val DURATION_VERIFY_TOLERANCE_MS = 500L
 
     /**
      * Pure keyframe-aligned segment planner.
      *
-     * Always cuts backward to the nearest sync sample (I-frame) <= currentStartUs + maxSegmentDurationUs,
-     * guaranteeing every segment has duration <= maxSegmentDurationUs < 60.00s without re-encoding.
+     * Always cuts backward to the nearest sync sample (I-frame) <= currentStartUs + maxSegmentDurationUs.
+     * When overlapUs > 0, each subsequent segment starts at (previousEnd - overlapUs) aligned backward
+     * to the nearest keyframe, offsetting IG Story transition pauses.
      */
     fun computeSegmentPlans(
         keyframeTimestampsUs: List<Long>,
         totalDurationUs: Long,
-        maxSegmentDurationUs: Long
+        maxSegmentDurationUs: Long,
+        overlapUs: Long = 0L
     ): List<SegmentPlan> {
         require(totalDurationUs > 0L) { "影片總長度必須大於 0" }
-        require(maxSegmentDurationUs in 1_000_000L..59_999_999L) {
-            "單段上限必須介於 1.00 到 59.99 秒之間"
+        require(maxSegmentDurationUs in 1_000_000L..61_000_000L) {
+            "單段上限必須介於 1.00 到 61.00 秒之間"
+        }
+        require(overlapUs >= 0L && overlapUs < maxSegmentDurationUs) {
+            "重疊時間必須大於等於 0 且小於單段上限"
         }
 
         if (totalDurationUs <= maxSegmentDurationUs) {
@@ -66,10 +71,18 @@ object VideoSplitter {
             val cutoffUs = currentStartUs + maxSegmentDurationUs
             val cutKeyframe = sortedKeyframes.lastOrNull { it > currentStartUs && it <= cutoffUs }
                 ?: throw IllegalStateException(
-                    "影片關鍵影格 (I-frame) 間隔超過 ${String.format(Locale.US, "%.2f", maxSegmentDurationUs / 1_000_000.0)} 秒，無法在無損不重編碼的情況下切出小於 60 秒的片段"
+                    "影片關鍵影格 (I-frame) 間隔超過 ${String.format(Locale.US, "%.2f", maxSegmentDurationUs / 1_000_000.0)} 秒，無法在無損不重編碼的情況下切出符合上限的片段"
                 )
             plans.add(SegmentPlan(index = index++, startUs = currentStartUs, endUs = cutKeyframe))
-            currentStartUs = cutKeyframe
+
+            currentStartUs = if (overlapUs > 0L) {
+                val targetNextStartUs = (cutKeyframe - overlapUs).coerceAtLeast(0L)
+                val alignedNextStart = sortedKeyframes.lastOrNull { it <= targetNextStartUs } ?: 0L
+                // Guard against sparse keyframes causing zero forward progress
+                if (alignedNextStart > currentStartUs) alignedNextStart else cutKeyframe
+            } else {
+                cutKeyframe
+            }
         }
 
         if (currentStartUs < totalDurationUs) {
@@ -152,6 +165,7 @@ object VideoSplitter {
         context: Context,
         videoInfo: VideoInfo,
         plans: List<SegmentPlan>,
+        maxDurationMs: Long,
         onProgress: (SplitProgress) -> Unit
     ): SplitSummary = withContext(Dispatchers.IO) {
         require(plans.isNotEmpty()) { "沒有可切分的片段" }
@@ -205,13 +219,14 @@ object VideoSplitter {
                         currentSegment = segmentNumber,
                         totalSegments = plans.size,
                         phase = SplitPhase.VERIFYING,
-                        message = "驗證第 $segmentNumber 段時長 (< 60.00 秒)..."
+                        message = "驗證第 $segmentNumber 段時長..."
                     )
                 )
 
                 val actualDurationMs = readDurationMs(tempFile)
-                check(actualDurationMs in 1L until HARD_LIMIT_MS) {
-                    "$fileName 實際時長為 ${actualDurationMs}ms，未小於 60000ms 安全上限"
+                val allowedMaxMs = maxDurationMs + DURATION_VERIFY_TOLERANCE_MS
+                check(actualDurationMs in 1L..allowedMaxMs) {
+                    "$fileName 實際時長為 ${actualDurationMs}ms，超過容許上限 ${allowedMaxMs}ms"
                 }
 
                 onProgress(
@@ -338,6 +353,7 @@ object VideoSplitter {
             }
 
             var segmentBaseUs = -1L
+            var lastVideoSampleTimeUs = 0L
             while (true) {
                 val sampleTime = videoExtractor.sampleTime
                 if (sampleTime < 0L || sampleTime >= plan.endUs) break
@@ -345,6 +361,7 @@ object VideoSplitter {
                 if (segmentBaseUs < 0L) {
                     segmentBaseUs = sampleTime
                 }
+                lastVideoSampleTimeUs = sampleTime
 
                 val sampleSize = videoExtractor.readSampleData(buffer, 0)
                 if (sampleSize < 0) break
@@ -365,12 +382,13 @@ object VideoSplitter {
 
             check(segmentBaseUs >= 0L) { "第 ${plan.index} 段未讀取到任何視訊影格" }
 
-            // 2. Write audio samples aligned to [segmentBaseUs, plan.endUs)
+            // 2. Write audio samples aligned from segmentBaseUs through >= video cut timestamp
             if (audioExtractor != null && muxerAudioTrack != -1) {
+                val audioEndTargetUs = maxOf(plan.endUs, lastVideoSampleTimeUs)
                 audioExtractor.seekTo(segmentBaseUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 while (true) {
                     val sampleTime = audioExtractor.sampleTime
-                    if (sampleTime < 0L || sampleTime >= plan.endUs) break
+                    if (sampleTime < 0L) break
                     if (sampleTime < segmentBaseUs) {
                         if (!audioExtractor.advance()) break
                         continue
@@ -390,6 +408,7 @@ object VideoSplitter {
                     }
 
                     muxer.writeSampleData(muxerAudioTrack, buffer, bufferInfo)
+                    if (sampleTime >= audioEndTargetUs) break
                     if (!audioExtractor.advance()) break
                 }
             }

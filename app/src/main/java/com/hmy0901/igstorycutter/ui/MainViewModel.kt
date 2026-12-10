@@ -10,6 +10,7 @@ import com.hmy0901.igstorycutter.model.SegmentPlan
 import com.hmy0901.igstorycutter.model.SplitProgress
 import com.hmy0901.igstorycutter.model.SplitSummary
 import com.hmy0901.igstorycutter.model.VideoInfo
+import com.hmy0901.igstorycutter.notification.SplitNotificationHelper
 import com.hmy0901.igstorycutter.splitter.VideoSplitter
 import com.hmy0901.igstorycutter.updater.AppUpdater
 import com.hmy0901.igstorycutter.updater.InstallOutcome
@@ -27,6 +28,7 @@ data class MainUiState(
     val isAnalyzing: Boolean = false,
     val videoInfo: VideoInfo? = null,
     val maxSegmentSeconds: Float = VideoSplitter.DEFAULT_MAX_SECONDS,
+    val overlapSeconds: Float = 0.0f,
     val segmentPlans: List<SegmentPlan> = emptyList(),
     val planError: String? = null,
     val isSplitting: Boolean = false,
@@ -91,15 +93,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         recalculatePlans()
     }
 
+    fun updateOverlapSeconds(seconds: Float) {
+        val rounded = ((seconds * 100f).roundToInt() / 100f).coerceIn(0f, 5f)
+        _uiState.update { it.copy(overlapSeconds = rounded, splitSummary = null) }
+        recalculatePlans()
+    }
+
     private fun recalculatePlans() {
         val state = _uiState.value
         val info = state.videoInfo ?: return
         val maxUs = (state.maxSegmentSeconds * 1_000_000.0).roundToInt().toLong()
+        val overlapUs = (state.overlapSeconds * 1_000_000.0).roundToInt().toLong()
         try {
             val plans = VideoSplitter.computeSegmentPlans(
                 keyframeTimestampsUs = info.keyframeTimestampsUs,
                 totalDurationUs = info.durationUs,
-                maxSegmentDurationUs = maxUs
+                maxSegmentDurationUs = maxUs,
+                overlapUs = overlapUs
             )
             _uiState.update { it.copy(segmentPlans = plans, planError = null) }
         } catch (e: Exception) {
@@ -123,14 +133,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             try {
+                val maxDurationMs = (state.maxSegmentSeconds * 1_000.0).roundToInt().toLong()
                 val summary = VideoSplitter.splitVideo(
                     context = getApplication(),
                     videoInfo = info,
                     plans = plans,
+                    maxDurationMs = maxDurationMs,
                     onProgress = { progress ->
                         _uiState.update { it.copy(splitProgress = progress) }
                     }
                 )
+                SplitNotificationHelper.showSplitCompleteNotification(getApplication(), summary)
                 _uiState.update {
                     it.copy(
                         isSplitting = false,

@@ -34,6 +34,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -71,6 +72,7 @@ fun MainScreen(
     uiState: MainUiState,
     onPickVideo: () -> Unit,
     onMaxSecondsChange: (Float) -> Unit,
+    onOverlapSecondsChange: (Float) -> Unit,
     onStartSplit: () -> Unit,
     onOpenInstagram: () -> Unit,
     onCheckUpdate: () -> Unit,
@@ -249,6 +251,7 @@ fun MainScreen(
                     info = info,
                     uiState = uiState,
                     onMaxSecondsChange = onMaxSecondsChange,
+                    onOverlapSecondsChange = onOverlapSecondsChange,
                     onStartSplit = onStartSplit
                 )
             }
@@ -374,6 +377,7 @@ private fun VideoPreviewAndSettingsCard(
     info: VideoInfo,
     uiState: MainUiState,
     onMaxSecondsChange: (Float) -> Unit,
+    onOverlapSecondsChange: (Float) -> Unit,
     onStartSplit: () -> Unit
 ) {
     Card(
@@ -457,12 +461,58 @@ private fun VideoPreviewAndSettingsCard(
                 enabled = !uiState.isSplitting
             )
 
-            if (uiState.maxSegmentSeconds != VideoSplitter.DEFAULT_MAX_SECONDS) {
-                TextButton(
-                    onClick = { onMaxSecondsChange(VideoSplitter.DEFAULT_MAX_SECONDS) },
-                    enabled = !uiState.isSplitting
+            // Quick max-duration preset buttons
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(59.80f to "59.8s", 60.50f to "60.5s", 61.00f to "61.0s").forEach { (preset, label) ->
+                    FilterChip(
+                        selected = kotlin.math.abs(uiState.maxSegmentSeconds - preset) < 0.01f,
+                        onClick = { onMaxSecondsChange(preset) },
+                        enabled = !uiState.isSplitting,
+                        label = { Text(label) }
+                    )
+                }
+            }
+
+            if (uiState.maxSegmentSeconds > 60.00f) {
+                Text(
+                    text = "目前設定超過 60 秒，用於抵銷關鍵影格提前切分誤差；若實際輸出大於 60.0 秒，IG 限動將會自動截斷超出部分。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+            }
+
+            HorizontalDivider()
+
+            // Overlap buffering option
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "跨段重疊緩衝（Overlap）",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Text(
+                    text = "抵銷 IG 限動切換下一則時播放器約 0.1～0.2 秒的轉場停頓",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("重設為預設值 (59.80 秒)")
+                    listOf(
+                        0.0f to "0.0s 關閉",
+                        0.2f to "0.2s",
+                        0.5f to "0.5s"
+                    ).forEach { (preset, label) ->
+                        FilterChip(
+                            selected = kotlin.math.abs(uiState.overlapSeconds - preset) < 0.01f,
+                            onClick = { onOverlapSecondsChange(preset) },
+                            enabled = !uiState.isSplitting,
+                            label = { Text(label) }
+                        )
+                    }
                 }
             }
 
@@ -578,10 +628,24 @@ private fun SplitSummaryCard(
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
+                    val statusLabel = if (seg.actualDurationMs < 60_000L) {
+                        "(<60s ✓)"
+                    } else {
+                        "(>60s IG將截斷)"
+                    }
                     Text(
-                        text = String.format(Locale.US, "%.2f 秒 (<60s ✓)", seg.actualDurationMs / 1000.0),
+                        text = String.format(
+                            Locale.US,
+                            "%.2f 秒 %s",
+                            seg.actualDurationMs / 1000.0,
+                            statusLabel
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary
+                        color = if (seg.actualDurationMs < 60_000L) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        }
                     )
                 }
             }

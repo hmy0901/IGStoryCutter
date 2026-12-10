@@ -14,6 +14,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hmy0901.igstorycutter.notification.SplitNotificationHelper
 import com.hmy0901.igstorycutter.ui.MainScreen
 import com.hmy0901.igstorycutter.ui.MainViewModel
 import com.hmy0901.igstorycutter.ui.theme.IGStoryCutterTheme
@@ -39,6 +40,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Best-effort: notifications will post if granted */ }
+
     private val installPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
@@ -48,8 +53,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        SplitNotificationHelper.ensureChannel(this)
         ensureLegacyPermissionsIfNeeded()
-        handleIncomingShareIntent(intent)
+        ensureNotificationPermissionIfNeeded()
+        handleIncomingIntent(intent)
 
         setContent {
             IGStoryCutterTheme {
@@ -58,7 +65,11 @@ class MainActivity : ComponentActivity() {
                     uiState = uiState,
                     onPickVideo = { pickVideoLauncher.launch("video/*") },
                     onMaxSecondsChange = viewModel::updateMaxSegmentSeconds,
-                    onStartSplit = viewModel::startSplit,
+                    onOverlapSecondsChange = viewModel::updateOverlapSeconds,
+                    onStartSplit = {
+                        ensureNotificationPermissionIfNeeded()
+                        viewModel.startSplit()
+                    },
                     onOpenInstagram = ::openInstagramApp,
                     onCheckUpdate = { viewModel.checkForUpdates(manual = true) },
                     onDismissUpdate = viewModel::dismissUpdateDialog,
@@ -78,10 +89,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingShareIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleIncomingShareIntent(intent: Intent?) {
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(SplitNotificationHelper.EXTRA_OPEN_INSTAGRAM, false) == true) {
+            openInstagramApp()
+            return
+        }
         if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("video/") == true) {
             val sharedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
@@ -102,6 +117,15 @@ class MainActivity : ComponentActivity() {
             startActivity(launchIntent)
         } else {
             viewModel.showSnackbar("未偵測到已安裝的 Instagram App")
+        }
+    }
+
+    private fun ensureNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 

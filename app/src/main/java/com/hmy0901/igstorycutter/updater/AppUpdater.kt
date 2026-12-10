@@ -148,9 +148,15 @@ object AppUpdater {
         // Clean old cached APKs
         updatesDir.listFiles()?.forEach { it.delete() }
 
-        val targetFile = File(updatesDir, release.apkFileName)
+        val apkName = if (release.apkFileName.endsWith(".apk", ignoreCase = true)) {
+            release.apkFileName
+        } else {
+            "${release.apkFileName}.apk"
+        }
+        val targetFile = File(updatesDir, apkName)
         val request = Request.Builder()
             .url(release.apkDownloadUrl)
+            .header("Accept", "application/vnd.android.package-archive")
             .header("User-Agent", "IGStoryCutter-Android")
             .build()
 

@@ -6,8 +6,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val appVersionName: String = providers.gradleProperty("versionName").orElse("1.0.0").get()
-val appVersionCode: Int = providers.gradleProperty("versionCode").orElse("1").get().toIntOrNull() ?: 1
+val appVersionName: String = providers.gradleProperty("versionName").orElse("1.1.0").get()
+val appVersionCode: Int = providers.gradleProperty("versionCode").orElse("2").get().toIntOrNull() ?: 2
 
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
