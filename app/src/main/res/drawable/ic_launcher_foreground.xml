@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Film frame outline -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M32,28 L76,28 A6,6 0 0,1 82,34 L82,74 A6,6 0 0,1 76,80 L32,80 A6,6 0 0,1 26,74 L26,34 A6,6 0 0,1 32,28 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4.5" />
+    <!-- Vertical cut line -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,23 L54,85"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4" />
+    <!-- Left play/story triangle -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36,46 L47,54 L36,62 Z" />
+    <!-- Right play/story triangle -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M61,46 L72,54 L61,62 Z" />
+</vector>
